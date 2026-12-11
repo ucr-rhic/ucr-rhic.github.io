@@ -31,15 +31,131 @@ The quick start assumes the private key is stored at **~/.ssh/id_ed25519** and t
 
 Run the macOS commands in a **local Mac terminal**, not at a remote STAR-node prompt.
 
-## Workflow
+## Terminal commands: macOS step by step
 
-1. Follow the updated PDF to start the SSH tunnel in terminal 1, replacing the example username with your own. Keep that terminal open.
-2. In your browser, configure a **SOCKS5** proxy at **127.0.0.1**, port **1080**, with destination DNS resolved through the proxy. The PDF provides Firefox settings and a separate-profile launch command for Chrome or another Chromium-based browser.
-3. For the Chromium resolver rule, retain **EXCLUDE 127.0.0.1**. An exception for localhost alone did not cover the proxy address in this test.
-4. Open [STAR Drupal](https://drupal.star.bnl.gov/STAR/). Page access and normal Drupal account login/2FA are separate checks.
-5. When finished, close the dedicated Chromium window or restore Firefox's previous proxy setting, then stop your tunnel with Control-C.
+Run these commands in a **local Mac terminal using Zsh**. Do not run them at a remote prompt such as **[starsub02]**. You will use two terminal windows: one for the tunnel and another for verification and the browser.
 
-The PDF also includes a curl check that sends DNS and HTTPS through the SOCKS tunnel. A direct HTTP 503 response alone does not establish a global Drupal outage: in this test, the campus tunnel returned HTTP 200.
+### 1. Check your existing key - Mac terminal 1
+
+These commands check the files and display the **public key's** fingerprint; they do not print the private key:
+
+```zsh
+ls -l ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.pub
+ssh-keygen -lf ~/.ssh/id_ed25519.pub
+```
+
+If this is your registered key, keep using it. If you need to register it, copy **only the public key** on your Mac:
+
+```zsh
+pbcopy < ~/.ssh/id_ed25519.pub
+```
+
+Paste it into the [SDCC key portal](https://useraccount.sdcc.bnl.gov/ssh-key), together with the fingerprint requested by the portal. If you do not have an Ed25519 key yet, follow the [SDCC key instructions](https://docs.sdcc.bnl.gov/access/ssh/ssh-key-utilities/) first; do not overwrite an existing key.
+
+The tunnel command below also requires a verified saved host key for **cssh.sdcc.bnl.gov**. To check whether an entry exists:
+
+```zsh
+ssh-keygen -F cssh.sdcc.bnl.gov
+```
+
+An entry's presence does not independently verify its authenticity. If no entry exists, or SSH warns that the key has changed, verify the expected host key with SDCC before proceeding. Keep strict host-key checking enabled.
+
+### 2. Check whether port 1080 is already occupied - Mac terminal 1
+
+```zsh
+lsof -nP -iTCP:1080 -sTCP:LISTEN
+```
+
+No output means no listener was found. If your own working SSH tunnel is already listening there, keep it open and continue with the curl check in step 4. Identify other listeners before starting another tunnel.
+
+### 3. Start the tunnel - Mac terminal 1
+
+Replace **YOUR_SDCC_USERNAME** in the assignment below with your own SDCC username, then run the commands:
+
+```zsh
+SDCC_USER="YOUR_SDCC_USERNAME"
+ssh -C -N -T -S none \
+  -i ~/.ssh/id_ed25519 \
+  -o IdentitiesOnly=yes \
+  -o HostName=cssh01.sdcc.bnl.gov \
+  -o HostKeyAlias=cssh.sdcc.bnl.gov \
+  -o StrictHostKeyChecking=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=60 \
+  -o ServerAliveCountMax=3 \
+  -D 127.0.0.1:1080 \
+  "${SDCC_USER}@cssh.sdcc.bnl.gov"
+```
+
+Enter your **SSH key passphrase locally** if prompted. A foreground tunnel normally remains quiet after authentication. **Leave this terminal open while browsing.** Control-C stops the tunnel.
+
+This selects the campus backend **cssh01**, while retaining **cssh.sdcc.bnl.gov** as the saved host-key identity. It is the route that worked in the December 9 test. This single-hop tunnel does not require agent forwarding with -A.
+
+### 4. Verify Drupal through the tunnel - Mac terminal 2
+
+Open a second **local Mac terminal**, leaving terminal 1 running:
+
+```zsh
+curl -q --noproxy '' \
+  --socks5-hostname 127.0.0.1:1080 \
+  --connect-timeout 10 --max-time 30 \
+  -sS -o /dev/null -w 'HTTP %{http_code}\n' \
+  https://drupal.star.bnl.gov/STAR/
+```
+
+The tested setup returned **HTTP 200**. This check sends destination DNS through the SOCKS proxy and verifies HTTPS normally. An HTTP redirect or 401/403 response still establishes a web response through the tunnel, but not Drupal account authorization. HTTP 000 with a curl error means the check did not complete.
+
+### 5A. Chrome or another Chromium-based browser - Mac terminal 2
+
+Set **BROWSER_APP** to an installed Chromium-based app name. The example uses **Google Chrome**; another example is **Microsoft Edge**. This opens a **fresh, separate browser profile** with its own proxy settings rather than changing macOS system-wide proxy settings.
+
+```zsh
+BROWSER_APP="Google Chrome"
+DRUPAL_PROFILE=$(mktemp -d /tmp/star-drupal.XXXXXX)
+DRUPAL_DNS_RULES="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"
+open -na "$BROWSER_APP" --args \
+  "--user-data-dir=$DRUPAL_PROFILE" \
+  "--proxy-server=socks5://127.0.0.1:1080" \
+  "--host-resolver-rules=$DRUPAL_DNS_RULES" \
+  --no-first-run \
+  "https://drupal.star.bnl.gov/STAR/"
+```
+
+**Keep EXCLUDE 127.0.0.1 in the resolver rule.** An exception for localhost alone did not cover the actual proxy address in the tested setup. Use the newly opened browser window. These command-line flags are for Chromium-based browsers, not Firefox.
+
+### 5B. Firefox - configure its browser proxy, then open Drupal
+
+In **Firefox Settings**, open **Proxy / Connection Settings / Configure proxy**; the location varies by Firefox version. Choose **Manual proxy configuration** and set:
+
+| Setting | Value |
+| --- | --- |
+| SOCKS Host | 127.0.0.1 |
+| Port | 1080 |
+| SOCKS version | SOCKS v5 |
+| Proxy DNS when using SOCKS v5 | Enabled |
+| HTTP / HTTPS proxy fields | Leave blank |
+
+After saving these Firefox settings, you can open Drupal from Mac terminal 2:
+
+```zsh
+open -a "Firefox" "https://drupal.star.bnl.gov/STAR/"
+```
+
+The command opens the page; it **does not configure Firefox's proxy**. Complete the browser settings above first. The Firefox and Chrome options are documented alternatives, not separately live-tested browser results from this session.
+
+### 6. Sign in and finish
+
+If Drupal asks you to sign in, use your normal account login/2FA. Your SDCC/Kerberos account password and local SSH key passphrase serve different purposes.
+
+When finished, close the dedicated Chromium window or restore Firefox's previous proxy setting. Then return to **terminal 1** and press **Control-C** to stop the SSH tunnel. Existing temporary browser profiles are not removed automatically.
+
+### If something fails
+
+- **Permission denied (publickey):** check the username, registered key and exact gateway/backend. In the December 9 test, cssh01 accepted the key while cssh02 declined it; the cause was not established.
+- **Address already in use:** run the lsof command in step 2. Reuse your own verified tunnel or stop your own old tunnel before restarting.
+- **ERR_PROXY_CONNECTION_FAILED:** keep terminal 1 running, repeat the curl check, and check the browser's SOCKS address and resolver exception. An older Chromium window retains its old settings.
+- **Unknown or changed host key:** stop and verify the expected key with SDCC. Do not disable strict checking to bypass the error.
+- **Direct HTTP 503:** compare the same URL through SOCKS. In this test, direct requests returned 503 while the campus tunnel returned 200; the direct response alone did not establish a global Drupal outage.
 
 ## Related documentation
 
