@@ -119,6 +119,7 @@ STAR Main Web Sites
 STAR How-Tos
 -------------------
 
+- [How to access STAR Drupal via SSH tunneling (SOCKS5 proxy)](how-tos/access_star_drupal.md)
 - [How to modify UCR Github page content](how-tos/adding_entry_for_ucr_page.md)
 - [How to get a computer account in STAR](https://drupal.star.bnl.gov/STAR/comp/sofi/facility-access/general-access)
 - [How to get file list](how-tos/get_file_list.md)
